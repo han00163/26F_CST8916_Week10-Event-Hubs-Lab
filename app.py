@@ -1,4 +1,5 @@
-# AI disclosure: device enrichment in /track drafted with help from Claude (Anthropic); reviewed and tested by the student.
+# AI disclosure: Assignment 2 changes (device enrichment, feed hub consumer, /api/analytics)
+# drafted with help from Claude (Anthropic); reviewed and tested by the student.
 """CST8916: demonstrate a clickstream's journey through Azure Event Hubs.
 
 The /track route produces events. A background consumer keeps recent windows and
@@ -16,6 +17,7 @@ from azure.eventhub import EventData, EventHubConsumerClient, EventHubProducerCl
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
+from analytics_results import BlobResults
 from device import device_info
 from shop import CATALOG, ShopperAnalytics, normalize_event
 
@@ -25,6 +27,14 @@ CORS(app)
 # Configuration: use terminal variables locally or App Service app settings.
 CONNECTION_STR = os.environ.get("EVENT_HUB_CONNECTION_STR", "").strip()
 EVENT_HUB_NAME = os.environ.get("EVENT_HUB_NAME", "clickstream").strip()
+# Assignment 2: the producer keeps publishing to EVENT_HUB_NAME ("clickstream"),
+# which Stream Analytics reads. On Basic each hub has one consumer group, so the
+# job forwards raw events to a second hub and the Flask consumer reads that hub.
+# Both default to the producer settings so the Week 10 setup still works.
+FEED_EVENT_HUB_NAME = os.environ.get("FEED_EVENT_HUB_NAME", "").strip() or EVENT_HUB_NAME
+FEED_CONNECTION_STR = (
+    os.environ.get("FEED_EVENT_HUB_CONNECTION_STR", "").strip() or CONNECTION_STR
+)
 MAX_BUFFER = 50
 
 if not CONNECTION_STR or not EVENT_HUB_NAME:
@@ -36,6 +46,8 @@ if not CONNECTION_STR or not EVENT_HUB_NAME:
 # Shared state: Flask handles requests while the consumer runs on another thread.
 # The lock protects the buffer and its status while either thread accesses them.
 _analytics = ShopperAnalytics(MAX_BUFFER)
+# Stream Analytics results (device traffic and spike alerts) read from Blob Storage.
+_results = BlobResults.from_environment()
 _buffer_lock = threading.Lock()
 
 _consumer = None
@@ -75,6 +87,23 @@ def send_to_event_hubs(event_dict: dict) -> None:
         producer.send_batch(event_batch)
 
 
+def _decode_records(body):
+    """Return the JSON objects in one Event Hubs message.
+
+    Flask publishes one object per message. A Stream Analytics Event Hub output
+    may pack several rows into one message, either line separated or as an array.
+    """
+    try:
+        parsed = json.loads(body)
+        items = parsed if isinstance(parsed, list) else [parsed]
+    except json.JSONDecodeError:
+        lines = [line for line in body.splitlines() if line.strip()]
+        if len(lines) < 2:
+            raise
+        items = [json.loads(line) for line in lines]
+    return [item for item in items if isinstance(item, dict)]
+
+
 # Consumer: receive from Azure before adding anything to the dashboard buffer.
 def _on_event(partition_context, event):
     """The SDK calls this function for each event it receives."""
@@ -82,17 +111,19 @@ def _on_event(partition_context, event):
         return
 
     try:
-        data = json.loads(event.body_as_str(encoding="UTF-8"))
+        records = _decode_records(event.body_as_str(encoding="UTF-8"))
     except (json.JSONDecodeError, TypeError, UnicodeError):
         app.logger.warning("Ignoring an Event Hubs event without valid UTF-8 JSON")
         return
-    if not isinstance(data, dict):
+    if not records:
         app.logger.warning("Ignoring an Event Hubs event that is not a JSON object")
         return
 
     with _buffer_lock:
-        transport_id = (partition_context.partition_id, event.sequence_number)
-        _analytics.consume(data, transport_id=transport_id)
+        for index, data in enumerate(records):
+            # The index keeps records that share one Event Hubs message distinct.
+            transport_id = (partition_context.partition_id, event.sequence_number, index)
+            _analytics.consume(data, transport_id=transport_id)
         _consumer_status.update(
             state="receiving",
             message="Events received from Azure Event Hubs.",
@@ -147,14 +178,14 @@ def start_consumer():
 
         try:
             _consumer = EventHubConsumerClient.from_connection_string(
-                conn_str=CONNECTION_STR,
+                conn_str=FEED_CONNECTION_STR,
                 consumer_group="$Default",  # Built-in group; available on Basic.
-                eventhub_name=EVENT_HUB_NAME,
+                eventhub_name=FEED_EVENT_HUB_NAME,
             )
         except ValueError:
             raise RuntimeError(
-                "Invalid Event Hubs configuration. Check EVENT_HUB_CONNECTION_STR "
-                "and EVENT_HUB_NAME."
+                "Invalid Event Hubs configuration. Check EVENT_HUB_CONNECTION_STR, "
+                "EVENT_HUB_NAME, and the optional FEED_EVENT_HUB_* settings."
             ) from None
 
         _consumer_stopping.clear()
@@ -169,7 +200,10 @@ def start_consumer():
             daemon=True,
         )
         _consumer_thread.start()
-        app.logger.info("Event Hubs consumer thread started; waiting for events")
+        app.logger.info(
+            "Event Hubs consumer thread started on hub %s; waiting for events",
+            FEED_EVENT_HUB_NAME,
+        )
 
 
 def stop_consumer():
@@ -247,6 +281,12 @@ def get_events():
         result = _analytics.snapshot(limit, request.args.get("user_id"))
         result["consumer"] = dict(_consumer_status)
     return jsonify(result), 200
+
+
+@app.route("/api/analytics", methods=["GET"])
+def get_analytics():
+    """Return recent Stream Analytics results for the dashboard's analytics views."""
+    return jsonify(_results.snapshot()), 200
 
 
 @app.route("/health", methods=["GET"])

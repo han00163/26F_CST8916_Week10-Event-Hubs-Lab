@@ -4,13 +4,14 @@
 -- Input alias : [clickstream-input]  Event Hub "clickstream", JSON, UTF-8
 -- Output alias: [traffic-output]     device traffic per 10-second window
 -- Output alias: [alert-output]       product-click spike alerts
+-- Output alias: [feed-output]        Event Hub "clickstream-feed": raw events for the Flask consumer
 --
 -- TIMESTAMP BY makes every window use the UTC time Flask recorded in "timestamp",
 -- not the time the event happened to arrive at Event Hubs.
 
 WITH StoreEvents AS (
     SELECT *
-    FROM [clickstream-input] TIMESTAMP BY [timestamp]
+    FROM [clickstream] TIMESTAMP BY [timestamp]
 )
 
 -- Q1: Which devices are generating traffic?
@@ -38,3 +39,13 @@ FROM StoreEvents
 WHERE event_type = 'product_click'
 GROUP BY SlidingWindow(second, 10)
 HAVING COUNT(*) >= 3
+
+-- Pass-through for the recent-event feed (Event Hubs Basic tier).
+-- Basic allows only the $Default consumer group per hub, and this job now reads
+-- "clickstream" on $Default. The job forwards every original event to a second
+-- hub, and the Flask consumer reads that hub instead of competing for $Default.
+-- It reads StoreEvents (not the input directly) because every reference to an
+-- input in one job must use the same TIMESTAMP BY.
+SELECT *
+INTO [feed-output]
+FROM StoreEvents

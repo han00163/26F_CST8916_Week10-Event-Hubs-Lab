@@ -1,3 +1,4 @@
+// AI disclosure: Assignment 2 analytics views and device details drafted with help from Claude (Anthropic); reviewed and tested by the student.
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -217,6 +218,13 @@
                 ? `${event.event_type === "purchase" ? "Order" : "Cart"} ${money(event.cart_total_cents)}`
                 : "Legacy event",
             ];
+            // Assignment 2: show the enrichment fields on each received event.
+            if (event.deviceType)
+              details.push(
+                [event.deviceType, event.browser, event.os]
+                  .filter(Boolean)
+                  .join(" / "),
+              );
             const user =
               typeof event.user_id === "string"
                 ? userButton(event.user_id)
@@ -254,6 +262,47 @@
       if (request === requestNumber) timer = setTimeout(refresh, 2000);
     }
   }
+  // Assignment 2: Stream Analytics results, polled separately from /api/events.
+  let analyticsTimer;
+  function renderAnalytics(data) {
+    $("analytics-status").textContent = data.read_at
+      ? `${data.message} Last read ${data.read_at}.`
+      : data.message || "";
+    $("analytics-status").classList.toggle("problem", !data.configured || !!data.error);
+    $("traffic-rows").innerHTML = data.traffic.length
+      ? data.traffic
+          .map(
+            (row) =>
+              `<tr><td>${escape(row.window_end)}</td><td><span class="pill neutral">${escape(row.device_type)}</span></td><td>${escape(row.event_count)}</td></tr>`,
+          )
+          .join("")
+      : '<tr><td colspan="3" class="empty">No device traffic yet. Windows appear after they close and Blob output is written.</td></tr>';
+    $("alert-rows").innerHTML = data.alerts.length
+      ? data.alerts
+          .map(
+            (row) =>
+              `<tr class="flagged"><td>${escape(row.alert_time)}</td><td><strong>${escape(row.click_count)}</strong></td></tr>`,
+          )
+          .join("")
+      : '<tr><td colspan="2" class="empty">No spikes yet. Open three product details within 10 seconds.</td></tr>';
+  }
+  async function refreshAnalytics() {
+    clearTimeout(analyticsTimer);
+    try {
+      const response = await fetch("/api/analytics", {
+        signal: AbortSignal.timeout(15000),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Analytics request failed");
+      renderAnalytics(await response.json());
+    } catch {
+      $("analytics-status").textContent =
+        "Unable to refresh Stream Analytics results; retrying automatically.";
+      $("analytics-status").classList.add("problem");
+    } finally {
+      analyticsTimer = setTimeout(refreshAnalytics, 5000);
+    }
+  }
   function selectUser(userId) {
     selectedUser = userId;
     $("user-filter").value = userId;
@@ -268,4 +317,5 @@
     if (target) selectUser(target.dataset.user);
   });
   refresh();
+  refreshAnalytics();
 })();

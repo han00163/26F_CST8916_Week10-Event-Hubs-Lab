@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- AI disclosure: Assignment 2 analytics views drafted with help from Claude (Anthropic); reviewed and tested by the student. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -76,6 +77,60 @@
           ><small>Active checkouts above CAD $1,000</small>
         </article>
       </section>
+      <!-- Assignment 2: Stream Analytics results, read by Flask from Blob Storage. -->
+      <p class="analytics-status" id="analytics-status" role="status" aria-live="polite">
+        Checking Stream Analytics results…
+      </p>
+      <div class="analytics-layout">
+        <section class="panel" aria-labelledby="traffic-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">STREAM ANALYTICS · TUMBLING 10 s</p>
+              <h2 id="traffic-title">Device traffic</h2>
+            </div>
+            <span class="pill neutral">ALL STORE EVENTS</span>
+          </div>
+          <p class="panel-note">
+            Events per device type in each fixed 10-second window. Times are the
+            UTC window end. Newest first.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <caption class="sr-only">Store events by device type per 10-second window</caption>
+              <thead>
+                <tr><th>Window end (UTC)</th><th>Device</th><th>Events</th></tr>
+              </thead>
+              <tbody id="traffic-rows">
+                <tr><td colspan="3" class="empty">Waiting for Stream Analytics output…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="alerts-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">STREAM ANALYTICS · SLIDING 10 s</p>
+              <h2 id="alerts-title">Product interest spikes</h2>
+            </div>
+            <span class="pill gold">≥ 3 CLICKS</span>
+          </div>
+          <p class="panel-note">
+            At least three product_click events across the store within any 10
+            seconds. Newest first.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <caption class="sr-only">Recent product-click spike alerts</caption>
+              <thead>
+                <tr><th>Alert time (UTC)</th><th>Product clicks</th></tr>
+              </thead>
+              <tbody id="alert-rows">
+                <tr><td colspan="2" class="empty">No spikes yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
       <section class="panel opportunity">
         <div class="panel-heading">
           <div>
@@ -186,9 +241,9 @@
         </section>
       </div>
       <footer>
-        ShopStream · CST8916 Week 10
+        ShopStream · CST8916 Assignment 2
         <span
-          >Browser → Flask producer → Event Hubs → Consumer → Dashboard</span
+          >Browser → Flask → clickstream → Stream Analytics → Blob + feed hub → Dashboard</span
         >
       </footer>
     </main>
