@@ -1,3 +1,4 @@
+# AI disclosure: device enrichment in /track drafted with help from Claude (Anthropic); reviewed and tested by the student.
 """CST8916: demonstrate a clickstream's journey through Azure Event Hubs.
 
 The /track route produces events. A background consumer keeps recent windows and
@@ -15,6 +16,7 @@ from azure.eventhub import EventData, EventHubConsumerClient, EventHubProducerCl
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
+from device import device_info
 from shop import CATALOG, ShopperAnalytics, normalize_event
 
 app = Flask(__name__)
@@ -202,12 +204,15 @@ def dashboard():
 
 @app.route("/track", methods=["POST"])
 def track():
-    """Validate a browser event, add a UTC timestamp, and publish it to Azure."""
+    """Validate a browser event, add a UTC timestamp and device fields, and publish it."""
     payload = request.get_json(silent=True)
     try:
         event = normalize_event(payload)
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
+
+    # Assignment 2: add deviceType, browser, and os from the request's User-Agent.
+    event.update(device_info(request.headers.get("User-Agent")))
 
     try:
         send_to_event_hubs(event)
